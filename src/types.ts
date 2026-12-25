@@ -55,6 +55,8 @@ export type LexicalMode = (typeof LEXICAL_MODES)[number];
 export interface LexicalOptions {
   /** 默认 'or' */
   mode?: LexicalMode;
+  /** 可选：只在指定项目 scope_key 内检索（项目内定向召回用；缺省走全库） */
+  scopeKeys?: string[];
 }
 
 // ---------------------------------------------------------------- 存储行
@@ -545,4 +547,3 @@ export interface ReconcileDelta {
 export function isDeltaOp(v: unknown): v is DeltaOp {
   return typeof v === 'string' && (DELTA_OPS as readonly string[]).includes(v);
 }
-

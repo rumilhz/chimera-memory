@@ -192,7 +192,13 @@ export async function searchVectorViaEmbed(
   client: EmbedClientLike | null | undefined,
   q: string,
   k = 20,
-  opts: { diag?: VectorDiag } = {},
+  opts: {
+    diag?: VectorDiag;
+    /** 归一化查询向量算好后回调（供项目内定向召回复用，0 额外 embed 请求） */
+    onQueryVec?: (vec: Float32Array) => void;
+    /** 可选：只在指定项目 scope_key 内检索 */
+    scopeKeys?: string[];
+  } = {},
 ): Promise<Hit[]> {
   const diag = opts.diag;
   const kk = Math.max(1, Math.floor(Number.isFinite(k) ? k : 20));
@@ -209,6 +215,7 @@ export async function searchVectorViaEmbed(
 
   const t0 = performance.now();
   const emb = await embedQuery(client, q);
+  if (opts.onQueryVec !== undefined) opts.onQueryVec(emb.vec);
   if (diag) {
     diag.dim = emb.dim;
     diag.model = emb.model;
@@ -237,7 +244,12 @@ export async function searchVectorViaEmbed(
   }
 
   const t1 = performance.now();
-  const hits = searchVectorByVec(store, emb.vec, kk);
+  const hits = searchVectorByVec(
+    store,
+    emb.vec,
+    kk,
+    opts.scopeKeys !== undefined && opts.scopeKeys.length > 0 ? { scopeKeys: opts.scopeKeys } : {},
+  );
   if (diag) {
     diag.searchMs = round2(performance.now() - t1);
     if (diag.skippedDim && diag.skippedDim > 0) {

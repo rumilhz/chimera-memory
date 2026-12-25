@@ -5,7 +5,7 @@
 Persistent long-term memory plugin for **DeepSeek Harness (DSH)** — bring any OpenAI-compatible LLM, HTTP Reranker, embedding API, or local model
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-c8a052?style=flat-square)](./LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.1.4-2563eb?style=flat-square)](https://github.com/rumilhz/chimera-memory/releases/tag/v1.1.4)
+[![Release](https://img.shields.io/badge/Release-v1.1.5-2563eb?style=flat-square)](https://github.com/rumilhz/chimera-memory/releases/tag/v1.1.5)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-1f2937?style=flat-square)](https://github.com/rumilhz/chimera-memory)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Models](https://img.shields.io/badge/Models-BYOM%20%7C%20Cloud%20%26%20Local-6366f1?style=flat-square)](#model--provider-configuration)
@@ -58,7 +58,7 @@ dsh plugin --profile desktop add github:rumilhz/chimera-memory
 
 ### Option 2: Script Install (Release Zip)
 
-Download `chimera-memory-cloud-v1.1.4.zip` from GitHub Releases, extract it, and run (see [README-INSTALL.md](./README-INSTALL.md) for options):
+Download `chimera-memory-cloud-v1.1.5.zip` from GitHub Releases, extract it, and run (see [README-INSTALL.md](./README-INSTALL.md) for options):
 
 - **Windows (PowerShell 5.1)**:
   ```powershell
@@ -174,7 +174,7 @@ npm run release   # Build dist/chimera-memory-cloud-v<version>.zip and run leak 
 
 - All memory data is stored locally under `~/.dsh/memory/` (`index.sqlite` + `bodies/*.md` + `_meta/*.jsonl`).
 - Neither the repository nor release packages contain historical memories, databases, private keys, or personal configs.
-- Cross-device memory sync is outside the v1.1.4 core scope and planned as an optional extension.
+- Cross-device memory sync is outside the v1.1.5 core scope and planned as an optional extension.
 
 ---
 

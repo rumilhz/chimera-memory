@@ -449,18 +449,59 @@ function evidenceCounter(store: Store): (id: string) => number | undefined {
   };
 }
 
+function normalizeEmbedRows(raw: unknown, expected: number): number[][] {
+  if (!Array.isArray(raw)) throw new Error('批量 embedding 返回不是数组');
+  if (raw.length !== expected) {
+    throw new Error('批量 embedding 返回 ' + raw.length + ' 条，期望 ' + expected);
+  }
+  const out: number[][] = [];
+  for (let i = 0; i < expected; i++) {
+    const row = raw[i] as unknown;
+    if (!Array.isArray(row) && !(row instanceof Float32Array) && !(row instanceof Float64Array)) {
+      throw new Error('批量 embedding 第 ' + i + ' 条不是向量数组');
+    }
+    const vals = Array.from(row as ArrayLike<unknown>);
+    if (vals.length === 0) throw new Error('批量 embedding 第 ' + i + ' 条为空向量');
+    const nums = new Array<number>(vals.length);
+    for (let j = 0; j < vals.length; j++) {
+      const n = Number(vals[j]);
+      if (!Number.isFinite(n)) throw new Error('批量 embedding 第 ' + i + ' 条含非有限数');
+      nums[j] = n;
+    }
+    out.push(nums);
+  }
+  return out;
+}
+
 /**
- * 把批量 embed（JudgeClient.embed 形状：texts[] -> vectors[]）适配成 recall 层要的单条形状。
- * 没有 embed 能力就返回 null —— B 路会自己在 stats.notes 里写 NO_EMBED_METHOD，其余三路照跑。
+ * 一次批量 embedding + 硬超时保护（部分 mock/第三方实现可能忽略 timeoutMs）。
+ * 无论正常返回、抛错还是超时都清理计时器，避免热路径遗留句柄。
  */
-function toEmbedClient(client: PreStepClient | null | undefined): EmbedClientLike | null {
-  if (client === null || client === undefined || typeof client !== 'object') return null;
-  const batch = client.embed;
-  if (typeof batch !== 'function') return null;
-  return {
-    embed: (text: string) =>
-      batch.call(client, [text]).then((rows: unknown) => (Array.isArray(rows) ? rows[0] : rows)),
-  };
+async function preEmbedRecallQueries(
+  client: PreStepClient,
+  queries: string[],
+  timeoutMs: number,
+): Promise<Map<string, number[]>> {
+  const embedFn = client.embed;
+  if (typeof embedFn !== 'function') throw new Error('NO_EMBED_METHOD');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raw = await Promise.race([
+      Promise.resolve().then(() => embedFn.call(client, queries, { timeoutMs })),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('RECALL_EMBED_TIMEOUT：批量 embedding 超过 ' + timeoutMs + 'ms 子时限')),
+          timeoutMs,
+        );
+      }),
+    ]);
+    const rows = normalizeEmbedRows(raw, queries.length);
+    const byQuery = new Map<string, number[]>();
+    for (let i = 0; i < queries.length; i++) byQuery.set(queries[i] as string, rows[i] as number[]);
+    return byQuery;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 function safePrevTurn(store: Store, traceOpts: TraceOptions): number {
@@ -708,7 +749,43 @@ export async function beforeStep(
     }
 
     // ---------------- ① 逐段召回（四路 + RRF + 准入；段间并发）
-    const embedClient = toEmbedClient(client);
+    // 长消息先按去重后的 recallQuery 只发一次批量 embedding，再让各段复用缓存。
+    // 失败/超时把错误传给 recallAll：向量路在 stats.notes 显式降级，字面/精确/挂载仍进判官。
+    let embedClient: EmbedClientLike | null = null;
+    if (client !== null && client !== undefined && typeof client.embed === 'function') {
+      const uniqueQueries: string[] = [];
+      const seenQueries = new Set<string>();
+      for (const b of built) {
+        const q = typeof b.recallQuery === 'string' ? b.recallQuery.trim() : '';
+        if (q === '' || seenQueries.has(q)) continue;
+        seenQueries.add(q);
+        uniqueQueries.push(q);
+      }
+      if (uniqueQueries.length > 0) {
+        const recallEmbedBudgetMs = Math.min(
+          Math.max(1200, Math.floor(opts.deadlineMs * 0.45)),
+          Math.max(400, opts.deadlineMs - JUDGE_RESERVE_MS - MIN_JUDGE_BUDGET_MS),
+        );
+        try {
+          const vecByQuery = await preEmbedRecallQueries(client, uniqueQueries, recallEmbedBudgetMs);
+          embedClient = {
+            embed: (text: string) => {
+              const vec = vecByQuery.get(String(text ?? '').trim());
+              if (vec === undefined) throw new Error('EMBED_CACHE_MISS：预批量结果里没有该段查询');
+              return vec;
+            },
+          };
+        } catch (cause) {
+          const embedError = cause instanceof Error ? cause : new Error(String(cause));
+          stats.note = (stats.note ? stats.note + ' | ' : '') + 'recall_embed_failed：' + errMsg(embedError);
+          embedClient = {
+            embed: () => {
+              throw embedError;
+            },
+          };
+        }
+      }
+    }
     const exclude = new Set([...opts.excludeIds, ...pinnedIds]);
     const outs: RecallOut[] = await Promise.all(
       built.map(async (b, i): Promise<RecallOut> => {
@@ -720,7 +797,7 @@ export async function beforeStep(
             query: b.recallQuery,
             domains,
             scopeKey: input?.scopeKey ?? null,
-            borrow: opts.borrowOn ? { minHits: 3, maxScopes: 1 } : false,
+            borrow: opts.borrowOn ? { minHits: 3, maxScopes: 2, maxMentionScopes: 3 } : false,
             hostId: input?.hostId ?? '',
             // A2：不再按 20 条硬截断；准入后的候选全部进入本段 SparsePairs。
             // 200 只是防极端库的物理护栏，不是业务上限。
@@ -833,7 +910,7 @@ export async function beforeStep(
     const judgeBudgetMs = Math.floor(opts.deadlineMs - elapsed - JUDGE_RESERVE_MS);
     if (judgeBudgetMs < MIN_JUDGE_BUDGET_MS) {
       return finish(
-        [],
+        attachCommon([]),
         'DEADLINE_EXCEEDED：召回已用 ' +
           round1(elapsed) +
           'ms，判官只剩 ' +

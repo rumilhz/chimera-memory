@@ -5,7 +5,7 @@
 面向 **DeepSeek Harness (DSH)** 的持久化长期记忆插件 — 支持任意 OpenAI 兼容模型、HTTP Reranker 与本地部署
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-c8a052?style=flat-square)](./LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.1.4-2563eb?style=flat-square)](https://github.com/rumilhz/chimera-memory/releases/tag/v1.1.4)
+[![Release](https://img.shields.io/badge/Release-v1.1.5-2563eb?style=flat-square)](https://github.com/rumilhz/chimera-memory/releases/tag/v1.1.5)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-1f2937?style=flat-square)](https://github.com/rumilhz/chimera-memory)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Models](https://img.shields.io/badge/Models-BYOM%20%7C%20Cloud%20%26%20Local-6366f1?style=flat-square)](#模型与接口配置)
@@ -58,7 +58,7 @@ dsh plugin --profile desktop add github:rumilhz/chimera-memory
 
 ### 方式二：脚本安装（使用 Release 发行包）
 
-从 GitHub Release 下载 `chimera-memory-cloud-v1.1.4.zip` 并解压，在解压目录执行（详细参数见 [README-INSTALL.md](./README-INSTALL.md)）：
+从 GitHub Release 下载 `chimera-memory-cloud-v1.1.5.zip` 并解压，在解压目录执行（详细参数见 [README-INSTALL.md](./README-INSTALL.md)）：
 
 - **Windows (PowerShell 5.1)**：
   ```powershell
@@ -174,7 +174,7 @@ npm run release   # 构建 dist/chimera-memory-cloud-v<version>.zip 并执行泄
 
 - 所有记忆数据均存储在本地 `~/.dsh/memory/`（`index.sqlite` + `bodies/*.md` + `_meta/*.jsonl`）。
 - 发行包与仓库不包含任何历史记忆、数据库、私钥或个人配置。
-- 多设备间记忆同步暂不在 v1.1.4 核心范围内，将在后续版本作为可选扩展提供。
+- 多设备间记忆同步暂不在 v1.1.5 核心范围内，将在后续版本作为可选扩展提供。
 
 ---
 

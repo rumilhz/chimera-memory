@@ -55,7 +55,13 @@ export interface AdmitOptions {
   /** Q3：query 里被点名的项目 key（提到项目名/别名即挂载，不要求 >=3 命中） */
   mentionScopes?: string[];
   /** Q3：挂载取数；false = 只放行命中条，不主动去别的项目拉 state/decision */
-  mount?: { maxPerScope?: number } | false;
+  mount?: {
+    maxPerScope?: number;
+    /** 点名项目定向召回已覆盖的 id：挂载概览跳过它们，避免重复占名额 */
+    excludeIds?: string[];
+    /** 按来源项目覆盖挂载上限（如定向命中 >=2 时只补 4 条概览） */
+    maxPerScopeByScope?: Record<string, number>;
+  } | false;
   /** 借阅来源展示名（scope_key -> 项目名）；缺省用 key */
   projectNames?: Map<string, string>;
 }
@@ -65,6 +71,8 @@ export interface BorrowOptions {
   minHits?: number;
   /** 最多借阅几个项目（默认 1；夹在 >=1） */
   maxScopes?: number;
+  /** 显式点名项目最多保留几个（默认 3；夹在 1..8，不受 maxScopes 截断） */
+  maxMentionScopes?: number;
 }
 
 export interface AdmitVerdict {
@@ -220,9 +228,17 @@ export function admitHits<T extends Hit>(
   if (opts.borrow !== undefined && opts.borrow !== false) {
     const minHits = Math.max(2, Math.floor(opts.borrow.minHits ?? 3));
     const maxScopes = Math.max(1, Math.floor(opts.borrow.maxScopes ?? 1));
-    const mentioned = (opts.mentionScopes ?? [])
-      .map((k) => String(k).trim())
-      .filter((k) => k !== '' && k !== 'global' && k !== String(opts.scopeKey ?? ''));
+    const rawMaxMentionScopes = Math.floor(Number(opts.borrow.maxMentionScopes ?? 3));
+    const maxMentionScopes = Number.isFinite(rawMaxMentionScopes)
+      ? Math.max(1, Math.min(8, rawMaxMentionScopes))
+      : 3;
+    const mentionedKept = [
+      ...new Set(
+        (opts.mentionScopes ?? [])
+          .map((k) => String(k).trim())
+          .filter((k) => k !== '' && k !== 'global' && k !== String(opts.scopeKey ?? '')),
+      ),
+    ].slice(0, maxMentionScopes);
     const counts = new Map<string, number>();
     for (const row of rowOf.values()) {
       if (!row || row.state !== 'active') continue;
@@ -235,7 +251,11 @@ export function admitHits<T extends Hit>(
       .filter(([, n]) => n >= minHits)
       .sort((a, b) => (b[1] !== a[1] ? b[1] - a[1] : a[0] < b[0] ? -1 : 1))
       .map(([k]) => k);
-    borrowed = [...new Set([...mentioned, ...byHits])].slice(0, maxScopes);
+    // 显式点名与高命中借阅是两条独立预算：点名最多 maxMentionScopes 个，
+    // 不会被借阅的 maxScopes 截断；高命中借阅只补点名之外的，仍按 maxScopes 截断。
+    const mentionedSet = new Set(mentionedKept);
+    const byHitsKept = byHits.filter((k) => !mentionedSet.has(k)).slice(0, maxScopes);
+    borrowed = [...mentionedKept, ...byHitsKept];
   }
   const eff: AdmitOptions =
     borrowed.length === 0
@@ -248,19 +268,21 @@ export function admitHits<T extends Hit>(
   const mounted: T[] = [];
   if (opts.mount !== false && borrowed.length > 0) {
     const per = Math.max(1, Math.min(12, Math.floor(opts.mount?.maxPerScope ?? 6)));
+    const mountExclude = new Set((opts.mount?.excludeIds ?? []).map((id) => String(id)));
     const rank: Record<string, number> = { state: 0, decision: 1, rule: 2, fact: 3, lesson: 4 };
     const byScope = new Map<string, MemoryRow[]>();
     for (const row of store.all()) {
       const k = row.scope_key === null || row.scope_key === undefined ? '' : String(row.scope_key);
       if (!borrowed.includes(k)) continue;
       if (rowOf.has(row.id)) continue; // 四路已召回的不重复
+      if (mountExclude.has(row.id)) continue; // 项目内定向召回已覆盖的不重复
       if (!admitRow(row, eff).ok) continue;
       const arr = byScope.get(k);
       if (arr) arr.push(row);
       else byScope.set(k, [row]);
     }
     for (const k of borrowed) {
-      const rows = (byScope.get(k) ?? [])
+      const sortedRows = (byScope.get(k) ?? [])
         .sort((a, b) => {
           const pa = Number(a.pinned ?? 0) === 1 ? 0 : 1;
           const pb = Number(b.pinned ?? 0) === 1 ? 0 : 1;
@@ -269,8 +291,12 @@ export function admitHits<T extends Hit>(
           const rb = rank[String(b.mutability ?? 'fact')] ?? 9;
           if (ra !== rb) return ra - rb;
           return String(b.updated_at ?? '') < String(a.updated_at ?? '') ? -1 : 1;
-        })
-        .slice(0, per);
+        });
+      const overrideRaw = opts.mount?.maxPerScopeByScope?.[k];
+      const perForScope = typeof overrideRaw === 'number' && Number.isFinite(overrideRaw)
+        ? Math.max(1, Math.min(12, Math.floor(overrideRaw)))
+        : per;
+      const rows = sortedRows.slice(0, perForScope);
       const projectName = opts.projectNames?.get(k) ?? k;
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i] as MemoryRow;
@@ -287,11 +313,25 @@ export function admitHits<T extends Hit>(
     }
   }
 
+  const borrowedSet = new Set(borrowed);
   for (const hit of hits) {
     if (!hit || typeof hit.id !== 'string' || hit.id === '') continue;
-    const verdict = admitRow(rowOf.get(hit.id) ?? null, eff);
+    const row = rowOf.get(hit.id) ?? null;
+    const verdict = admitRow(row, eff);
     if (verdict.ok) {
-      out.push(hit);
+      const sourceKey = row && row.scope !== 'global' ? String(row.scope_key ?? '') : '';
+      if (
+        sourceKey !== '' &&
+        borrowedSet.has(sourceKey) &&
+        (hit.borrowedFrom === undefined || hit.borrowedFrom === null || hit.borrowedFrom === '')
+      ) {
+        out.push({
+          ...hit,
+          borrowedFrom: opts.projectNames?.get(sourceKey) ?? sourceKey,
+        });
+      } else {
+        out.push(hit);
+      }
       continue;
     }
     const reason = verdict.reason ?? 'missing';

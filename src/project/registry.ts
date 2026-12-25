@@ -682,7 +682,8 @@ export interface ProjectMention {
  *
  * 规则：
  *   - 只看 status='active' 的 kind='project'（workspace 容器不挂，避免把别的工作区杂物带进来）
- *   - 名字/别名命中：CJK 用 includes（>=2 字），ASCII 用词边界（>=3 字符，大小写不敏感）
+ *   - 名字（含去末尾括号后的名字）/key slug/别名命中：CJK 用 includes（>=2 字），
+ *     ASCII 用词边界（>=3 字符，大小写不敏感）
  *   - 同一项目取最长命中；按命中长度降序；排除当前项目与 global
  */
 export function findMentionedProjects(
@@ -693,7 +694,7 @@ export function findMentionedProjects(
   const q = typeof text === 'string' ? text : '';
   if (q.trim() === '') return [];
   const exclude = String(opts.excludeKey ?? '').trim();
-  const max = Math.max(1, Math.min(8, Math.floor(opts.max ?? 2)));
+  const max = Math.max(1, Math.min(8, Math.floor(opts.max ?? 3)));
   const minCjk = Math.max(2, Math.floor(opts.minCjk ?? 2));
   const minAscii = Math.max(3, Math.floor(opts.minAscii ?? 3));
   const rows = store.database
@@ -712,7 +713,9 @@ export function findMentionedProjects(
     } catch {
       /* 坏 aliases 不影响 name 匹配 */
     }
-    const terms = [name, ...aliases].filter((t) => t !== '');
+    const strippedName = name.replace(/[（(][^（）()]*[）)]\s*$/g, '').trim();
+    const keySlug = key.startsWith('proj:') ? key.slice('proj:'.length) : key;
+    const terms = [...new Set([name, strippedName, keySlug, ...aliases].map((t) => t.trim()).filter((t) => t !== ''))];
     let best = '';
     for (const term of terms) {
       const isAscii = /^[A-Za-z0-9]/.test(term);

@@ -30,7 +30,7 @@
 import type { Budget, Hit, MemoryRow, MemoryScope, RecallStats, Route } from '../types.ts';
 import { ROUTES } from '../types.ts';
 import type { Store } from '../core/store.ts';
-import { searchLexical } from '../core/indexer.ts';
+import { searchLexical, searchVectorByVec } from '../core/indexer.ts';
 import { RecallError } from './errors.ts';
 import { hasEmbed, searchVectorViaEmbed } from './vector.ts';
 import type { EmbedClientLike, VectorDiag } from './vector.ts';
@@ -40,7 +40,7 @@ import { searchByTags } from './tag.ts';
 import type { TagDiag } from './tag.ts';
 import { explainFused, rrfFuse } from './fuse.ts';
 import type { FusedHit, RouteList } from './fuse.ts';
-import { admitHits } from './admit.ts';
+import { admitHits, admitRow } from './admit.ts';
 import type { BorrowOptions, DropReason } from './admit.ts';
 import { findMentionedProjects, projectNameMap } from '../project/registry.ts';
 
@@ -351,6 +351,7 @@ export async function recallAll(input: RecallInput): Promise<RecallResultEx> {
   }
 
   // ---------------- B 语义（唯一异步的一路） ----------------
+  let queryVec: Float32Array | undefined;
   if (!skip.has('vector')) {
     const t = performance.now();
     const diag: VectorDiag = {};
@@ -362,7 +363,12 @@ export async function recallAll(input: RecallInput): Promise<RecallResultEx> {
           '没有可用的 embed 客户端（判官 op=embed 未接？B 路本次为 0 条）',
         );
       }
-      const hits = await searchVectorViaEmbed(ctx.store, ctx.client, ctx.query, ctx.perChannelK, { diag });
+      const hits = await searchVectorViaEmbed(ctx.store, ctx.client, ctx.query, ctx.perChannelK, {
+        diag,
+        onQueryVec: (vec) => {
+          queryVec = vec;
+        },
+      });
       channels.vector = hits.length;
       lists.push({ route: 'vector', hits });
       if (diag.note !== undefined) notes.push('vector ' + diag.note);
@@ -392,34 +398,108 @@ export async function recallAll(input: RecallInput): Promise<RecallResultEx> {
     }));
   if (tagExtended.length > 0) notes.push('tag_ext=' + tagExtended.length);
 
-  // ---------------- 准入 ----------------
+  // ---------------- 点名项目内的定向相关召回（不占当前项目 topN） ----------------
   // Q3：提到项目名/别名即挂载该项目的 DLC（全类型），同时保留 >=minHits 的旧触发。
-  const mentionScopes =
-    ctx.borrow === false || ctx.borrow === undefined
-      ? []
-      : findMentionedProjects(ctx.store, ctx.query, { excludeKey: ctx.scopeKey }).map((m) => m.key);
+  const borrowing = ctx.borrow !== false && ctx.borrow !== undefined;
+  const maxMentionRaw = Math.floor(Number(ctx.borrow !== false && ctx.borrow !== undefined ? (ctx.borrow.maxMentionScopes ?? 3) : 3));
+  const maxMention = Number.isFinite(maxMentionRaw) ? Math.max(1, Math.min(8, maxMentionRaw)) : 3;
+  const mentionScopes = borrowing
+    ? findMentionedProjects(ctx.store, ctx.query, { excludeKey: ctx.scopeKey, max: maxMention }).map((m) => m.key)
+    : [];
+  const projectNames = projectNameMap(ctx.store);
+  const scopedHits: FusedHit[] = [];
+  const scopedIds = new Set<string>();
+  const maxMountByScope: Record<string, number> = {};
+  if (borrowing && mentionScopes.length > 0) {
+    for (const mScope of mentionScopes) {
+      try {
+        const scopedLists: RouteList[] = [];
+        if (!skip.has('lexical')) {
+          scopedLists.push({
+            route: 'lexical',
+            hits: searchLexical(ctx.store, ctx.query, 6, { scopeKeys: [mScope] }),
+          });
+        }
+        if (queryVec !== undefined) {
+          scopedLists.push({
+            route: 'vector',
+            hits: searchVectorByVec(ctx.store, queryVec, 6, { scopeKeys: [mScope] }),
+          });
+        }
+        const scopedTop = rrfFuse(scopedLists, { k: ctx.rrfK }).slice(0, 6);
+        const source = projectNames.get(mScope) ?? mScope;
+        let accepted = 0;
+        for (const h of scopedTop) {
+          if (fusedIds.has(h.id)) continue;
+          const row = ctx.store.get(h.id);
+          if (!row) continue;
+          const verdict = admitRow(row, {
+            scopeKey: ctx.scopeKey,
+            hostId: ctx.hostId,
+            now: ctx.now,
+            scope: ctx.scope,
+            strictScope: ctx.strictScope,
+            borrowedScopes: [mScope],
+          });
+          if (!verdict.ok) continue;
+          scopedHits.push({
+            ...h,
+            borrowedFrom: source,
+            detail: { ...(h.detail ?? {}), note: 'mention_scoped:' + mScope },
+          });
+          scopedIds.add(h.id);
+          accepted++;
+        }
+        // 定向命中 >=2 时概览只补 4 条（6+4<=10）；否则补 6 条。
+        maxMountByScope[mScope] = accepted >= 2 ? 4 : 6;
+      } catch (err) {
+        const e = err instanceof Error ? err : new Error(String(err));
+        if (ctx.strict) throw e;
+        notes.push('mention_scoped ' + mScope + ' 失败（已降级）: ' + e.name + ': ' + e.message);
+      }
+    }
+  }
+
+  // ---------------- 准入 ----------------
   const adm = admitHits(ctx.store, [...fused, ...tagExtended], {
     scopeKey: ctx.scopeKey,
     borrow: ctx.borrow,
     mentionScopes,
-    mount: ctx.borrow === false || ctx.borrow === undefined ? false : { maxPerScope: 6 },
-    projectNames: projectNameMap(ctx.store),
+    mount: !borrowing
+      ? false
+      : {
+          maxPerScope: 6,
+          excludeIds: [...scopedIds],
+          maxPerScopeByScope: maxMountByScope,
+        },
+    projectNames,
     hostId: ctx.hostId,
     now: ctx.now,
     scope: ctx.scope,
     strictScope: ctx.strictScope,
   });
   let kept = adm.hits.slice(0, ctx.topN);
+  const seenExtra = new Set(kept.map((h) => h.id));
+  let scopedAdded = 0;
+  for (const h of scopedHits) {
+    if (seenExtra.has(h.id)) continue;
+    kept.push(h);
+    seenExtra.add(h.id);
+    scopedAdded++;
+  }
+  if (scopedHits.length > 0) notes.push('mention_scoped=' + scopedAdded);
   // 挂载条不占 topN：它们是“DLC 额外视图”，但注入预算仍会硬约束总字数。
   if (adm.mounted !== undefined && adm.mounted.length > 0) {
-    const seen = new Set(kept.map((h) => h.id));
+    const seen = seenExtra;
+    let mountedAdded = 0;
     for (const h of adm.mounted) {
       if (!seen.has(h.id)) {
         kept.push(h);
         seen.add(h.id);
+        mountedAdded++;
       }
     }
-    notes.push('mounted=' + adm.mounted.length);
+    notes.push('mounted=' + mountedAdded);
   }
   if (mentionScopes.length > 0) {
     notes.push('mentioned=' + mentionScopes.join(','));
@@ -432,7 +512,7 @@ export async function recallAll(input: RecallInput): Promise<RecallResultEx> {
     query: ctx.query,
     channels,
     fused: fused.length,
-    admitted: adm.hits.length + (adm.mounted?.length ?? 0),
+    admitted: adm.hits.length + (adm.mounted?.length ?? 0) + scopedAdded,
     dropped: adm.dropped.length,
     droppedBy: adm.droppedBy,
     tookMs: round2(performance.now() - tStart),

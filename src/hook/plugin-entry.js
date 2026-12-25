@@ -1472,7 +1472,7 @@ export function apply(ctx, rawConfig) {
             response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
             response.end(JSON.stringify({
               ok: true,
-              version: '1.1.4',
+              version: '1.1.5',
               judge: {
                 provider: config.judgeProvider,
                 model: config.judgeApiModel,

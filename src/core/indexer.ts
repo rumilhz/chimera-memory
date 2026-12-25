@@ -121,13 +121,23 @@ export function searchLexical(store: Store, q: string, k = 20, opts: LexicalOpti
   if (allTerms.length === 0) return []; // 纯标点/空白：不崩，返回空
 
   const db = store.database;
+  const scopeKeys = Array.isArray(opts.scopeKeys)
+    ? [...new Set(opts.scopeKeys.map((x) => String(x ?? '').trim()).filter((x) => x !== ''))]
+    : [];
+  const scopeSql = scopeKeys.length > 0
+    ? 'SELECT mem_id AS id, bm25(mem_fts, 2.0, 0.8) AS bm FROM mem_fts '
+      + 'JOIN memories m ON m.id = mem_fts.mem_id '
+      + "WHERE mem_fts MATCH ? AND m.state = 'active' AND m.scope_key IN ("
+      + scopeKeys.map(() => '?').join(', ') + ') ORDER BY bm ASC LIMIT ?'
+    : null;
+  const globalSql =
+    'SELECT mem_id AS id, bm25(mem_fts, 2.0, 0.8) AS bm FROM mem_fts WHERE mem_fts MATCH ? ORDER BY bm ASC LIMIT ?';
   const runMatch = (expr: string): RawFtsRow[] => {
     try {
-      return db
-        .prepare(
-          'SELECT mem_id AS id, bm25(mem_fts, 2.0, 0.8) AS bm FROM mem_fts WHERE mem_fts MATCH ? ORDER BY bm ASC LIMIT ?',
-        )
-        .all(expr, kk) as unknown as RawFtsRow[];
+      const stmt = db.prepare(scopeSql ?? globalSql);
+      return (scopeSql === null
+        ? stmt.all(expr, kk)
+        : stmt.all(expr, ...scopeKeys, kk)) as unknown as RawFtsRow[];
     } catch (err) {
       // 查询语法/索引异常必须显式暴露，而不是当成“没命中”
       throw new Error(`searchLexical: FTS 查询失败 (expr=${JSON.stringify(expr)}): ${(err as Error).message}`);
@@ -262,12 +272,28 @@ export function searchVector(_store: Store, _q: string, _k = 20): Hit[] {
  * （库里向量已归一化，这里仍用完整余弦，容忍早期未归一化数据。）
  * 这不需要模型服务，所以可以实现；缺的只是“把 query 变成向量”那一步。
  */
-export function searchVectorByVec(store: Store, queryVec: ArrayLike<number>, k = 20): Hit[] {
+export function searchVectorByVec(
+  store: Store,
+  queryVec: ArrayLike<number>,
+  k = 20,
+  opts: { scopeKeys?: string[] } = {},
+): Hit[] {
   const kk = Math.max(1, Math.floor(k));
   const q = Float32Array.from(queryVec as ArrayLike<number>);
-  const rows = store.database
-    .prepare('SELECT id, model, dim, vec, norm FROM mem_emb')
-    .all() as unknown as Record<string, unknown>[];
+  const scopeKeys = Array.isArray(opts.scopeKeys)
+    ? [...new Set(opts.scopeKeys.map((x) => String(x ?? '').trim()).filter((x) => x !== ''))]
+    : [];
+  const rows = (scopeKeys.length > 0
+    ? store.database
+        .prepare(
+          'SELECT e.id, e.model, e.dim, e.vec, e.norm FROM mem_emb e '
+            + 'JOIN memories m ON m.id = e.id '
+            + "WHERE m.state = 'active' AND m.scope_key IN ("
+            + scopeKeys.map(() => '?').join(', ') + ')',
+        )
+        .all(...scopeKeys)
+    : store.database.prepare('SELECT id, model, dim, vec, norm FROM mem_emb').all()
+  ) as unknown as Record<string, unknown>[];
   const hits: Hit[] = [];
   for (const r of rows) {
     // 直接解 BLOB，不再对每条调 getVector(id) —— 旧实现是 N+1 次点查，
