@@ -1,0 +1,28 @@
+# chimera-memory bundle patch：通过 `dsh plugin --profile <name> add` 安装后自动挂载前后端。
+# 下方 DeepSeek/GLM 仅为开箱示例预设；你可在 profile 的 cordis.patch.yml 中替换为任意
+# OpenAI 兼容 Chat LLM（judgeProvider: openai）、HTTP Reranker（judgeProvider: rerank）、
+# 任意 OpenAI 兼容 Embedding（embedProvider: openai）、本地 Ollama/vLLM（回环免 Key）或本机 Python 模型。
+# 若 profile 内已通过其他 id/路径手动挂载了 chimera-memory，disabled 守卫会自动退避避免双挂。
+- insert:
+    - id: chimera-memory
+      name: chimera-memory
+      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name && String(e.options.name).includes('chimera-memory') && e.options.id !== 'chimera-memory' && !e.disabled)"
+      config:
+        judgeProvider: cloud
+        judgeApiKeyEnv: DEEPSEEK_API_KEY
+        judgeApiModel: deepseek-chat
+        embedProvider: glm
+        embedApiBase: 'https://open.bigmodel.cn/api/paas/v4'
+        embedApiModel: embedding-2
+        embedApiKeyEnv: GLM_API_KEY
+        embedTimeoutMs: 2500
+        extract:
+          enabled: true
+          reconcileMode: v2
+          maxTokens: 16384
+          timeoutMs: 90000
+          maxInputChars: 12000
+          maxOpsPerJob: 6
+        localServers: true
+        prewarm: true
+        hostId: auto

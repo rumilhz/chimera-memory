@@ -1,0 +1,58 @@
+{
+  "name": "chimera-memory",
+  "version": "1.1.4",
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rumilhz/chimera-memory.git"
+  },
+  "description": "奇美拉记忆插件：面向 DeepSeek Harness 的持久记忆引擎（支持任意 OpenAI 兼容模型 / HTTP Reranker / 本地模型 + 3D 记忆星图面板）",
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.3.0-rc.1"
+  },
+  "scripts": {
+    "build": "node tools/build-lib.mjs",
+    "release": "node tools/build-release.mjs",
+    "test": "node scripts/verify.mjs --offline",
+    "verify:offline": "node scripts/verify.mjs --offline",
+    "verify:live": "node scripts/verify.mjs --live"
+  },
+  "main": "lib/hook/plugin-entry.js",
+  "exports": {
+    ".": {
+      "default": "./lib/hook/plugin-entry.js"
+    },
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/**",
+    "panel/client.js",
+    "panel/index.js",
+    "panel/package.json",
+    "panel/cordis.patch.yml",
+    "scripts/**",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md",
+    "README-INSTALL.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    },
+    "compatibility": {
+      "dsh": ">=0.3.0-rc.1"
+    }
+  }
+}

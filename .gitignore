@@ -1,0 +1,53 @@
+# runtime data & secrets
+memory/
+_data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.jsonl
+*.jsonl.gz
+*.zstd
+.credentials.yaml
+.credentials.yaml.*
+.env
+.env.*
+
+# build artifacts & deps (NOTE: lib/ IS intentionally tracked for zero-build GitHub installs)
+dist/
+node_modules/
+__pycache__/
+*.pyc
+*.zip
+
+# backups & local scratch
+*.bak
+*.bak-*
+*.bak.*
+tmp/
+neural-bench/
+.dsh/
+
+# internal-only docs, research & review snapshots
+docs/
+research/
+.research/
+_drafts/
+review-*/
+gemini-phase1-*/
+chimera-Phase1-review*
+REPORT-*.md
+CONTRACT-v1.md
+TRAIN-SPEC-v1.md
+README-续跑.md
+INSTALL.md
+# Root-only local Python judge service (MUST stay anchored: lib/judge/ and src/judge/ are tracked runtime/source files)
+/judge/
+# local test suite contains local fixture probes; excluded from public repo
+test/
+panel/project-tree-prototype.js
+
+# one-off local tools (keep only build scripts)
+tools/*
+!tools/build-lib.mjs
+!tools/build-release.mjs

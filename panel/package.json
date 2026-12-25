@@ -1,0 +1,20 @@
+{
+  "name": "@local/chimera-memory-panel",
+  "version": "1.1.4",
+  "private": true,
+  "type": "module",
+  "description": "chimera-memory 的本轮召回面板（turnTail）",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+    }
+  }
+}

@@ -1,0 +1,3 @@
+- insert:
+    - id: chimera-memory-panel
+      name: '@local/chimera-memory-panel'
