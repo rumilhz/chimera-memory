@@ -11,6 +11,8 @@
  *   · key 只从参数进，不打印、不落日志。
  */
 
+import { applyAuthHeader, getProviderPreset, mergeHeaders, resolveProviderCompat } from '../judge/providers.ts';
+
 function isLoopbackUrl(url: string): boolean {
   try {
     const h = new URL(String(url || '')).hostname.toLowerCase();
@@ -27,6 +29,12 @@ export interface HttpEmbedderOptions {
   /** 到 /embeddings 之前的 base（或直接传完整 .../embeddings URL），例如 https://open.bigmodel.cn/api/paas/v4 */
   baseUrl?: string;
   model?: string;
+  /** 可选内置供应商预设名 */
+  preset?: string;
+  /** 可选自定义附加请求头 */
+  headers?: Record<string, string>;
+  /** 可选自定义附加请求体字段 */
+  extraBody?: Record<string, unknown>;
   timeoutMs?: number;
   /** 单次请求最多几条（默认 16，失败面小） */
   batchSize?: number;
@@ -44,12 +52,28 @@ export class HttpEmbedder {
   private readonly batchSize: number;
   private readonly dim?: number;
   private readonly dimensions?: number;
+  private readonly authHeader: 'bearer' | 'x-api-key' | 'api-key';
+  private readonly extraHeaders: Record<string, string>;
+  private readonly extraBody?: Record<string, unknown>;
   readonly calls = { n: 0, failed: 0, msTotal: 0 };
 
   constructor(opts: HttpEmbedderOptions) {
-    this.baseUrl = ((opts && opts.baseUrl) || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
+    const presetBase = getProviderPreset(opts?.preset)?.baseUrl;
+    this.baseUrl = ((opts && opts.baseUrl) || presetBase || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
+    const compat = resolveProviderCompat({
+      preset: opts?.preset,
+      baseUrl: this.baseUrl,
+      headers: opts?.headers,
+    });
+    this.authHeader = compat.authHeader;
+    this.extraHeaders = compat.headers;
+    this.extraBody = opts?.extraBody && typeof opts.extraBody === 'object' ? { ...opts.extraBody } : undefined;
     const key = opts && typeof opts.apiKey === 'string' ? opts.apiKey.trim() : '';
-    if (!key && !isLoopbackUrl(this.baseUrl) && opts?.allowNoKey !== true) {
+    const hasCustomAuth = Object.keys(this.extraHeaders).some((k) => {
+      const lk = k.toLowerCase();
+      return lk === 'authorization' || lk === 'x-api-key' || lk === 'api-key';
+    });
+    if (!key && !hasCustomAuth && !isLoopbackUrl(this.baseUrl) && opts?.allowNoKey !== true) {
       throw new Error('HttpEmbedder: apiKey 为空');
     }
     this.apiKey = key;
@@ -76,10 +100,14 @@ export class HttpEmbedder {
       const endpoint = this.baseUrl.endsWith('/embeddings')
         ? this.baseUrl
         : this.baseUrl + '/embeddings';
-      const headers: Record<string, string> = { 'content-type': 'application/json' };
-      if (this.apiKey) headers.authorization = 'Bearer ' + this.apiKey;
+      const headers = applyAuthHeader(
+        mergeHeaders({ 'content-type': 'application/json' }, this.extraHeaders),
+        this.apiKey,
+        this.authHeader,
+      );
       const payload: Record<string, unknown> = { model: this.model, input: texts };
       if (this.dimensions !== undefined) payload.dimensions = this.dimensions;
+      if (this.extraBody) Object.assign(payload, this.extraBody);
       const doFetch = (globalThis as unknown as { fetch: (u: string, i: unknown) => Promise<unknown> }).fetch;
       const res = (await doFetch(endpoint, {
         method: 'POST',

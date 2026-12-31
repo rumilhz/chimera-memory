@@ -16,6 +16,7 @@
  */
 import type { JudgeScoreResult } from './client.ts';
 import { isLoopbackUrl } from './llm.ts';
+import { applyAuthHeader, mergeHeaders, resolveProviderCompat } from './providers.ts';
 
 export interface HttpRerankJudgeOptions {
   /** Rerank API base URL（到 /rerank 之前，或直接传完整 .../rerank URL） */
@@ -23,6 +24,12 @@ export interface HttpRerankJudgeOptions {
   /** API Key；回环地址或 allowNoKey=true 时可省略 */
   apiKey?: string;
   allowNoKey?: boolean;
+  /** 可选内置供应商预设名 */
+  preset?: string;
+  /** 可选自定义附加请求头 */
+  headers?: Record<string, string>;
+  /** 可选自定义附加请求体字段 */
+  extraBody?: Record<string, unknown>;
   /** 可选模型名（部分本地 TEI 服务不需要 model 字段） */
   model?: string;
   timeoutMs?: number;
@@ -84,8 +91,11 @@ function extractRawScores(parsed: unknown, docCount: number): number[] {
     fillFromItems(parsed);
   } else if (parsed && typeof parsed === 'object') {
     const obj = parsed as Record<string, unknown>;
+    const outputObj = obj.output && typeof obj.output === 'object' ? (obj.output as Record<string, unknown>) : null;
     if (Array.isArray(obj.results)) {
       fillFromItems(obj.results);
+    } else if (outputObj && Array.isArray(outputObj.results)) {
+      fillFromItems(outputObj.results);
     } else if (Array.isArray(obj.data)) {
       fillFromItems(obj.data);
     } else if (Array.isArray(obj.scores)) {
@@ -114,6 +124,9 @@ export class HttpRerankJudge {
   private readonly timeoutMs: number;
   private readonly scoreSpace: 'auto' | 'prob' | 'logit';
   private readonly topN?: number;
+  private readonly authHeader: 'bearer' | 'x-api-key' | 'api-key';
+  private readonly extraHeaders: Record<string, string>;
+  private readonly extraBody?: Record<string, unknown>;
   private readonly sem: Semaphore;
   readonly version = 'usefulness-v2';
   readonly provider = 'rerank';
@@ -124,8 +137,20 @@ export class HttpRerankJudge {
       throw new Error('HttpRerankJudge: baseUrl 为空');
     }
     this.baseUrl = opts.baseUrl.trim().replace(/\/+$/, '');
+    const compat = resolveProviderCompat({
+      preset: opts.preset,
+      baseUrl: this.baseUrl,
+      headers: opts.headers,
+    });
+    this.authHeader = compat.authHeader;
+    this.extraHeaders = compat.headers;
+    this.extraBody = opts.extraBody && typeof opts.extraBody === 'object' ? { ...opts.extraBody } : undefined;
     const key = typeof opts.apiKey === 'string' ? opts.apiKey.trim() : '';
-    if (!key && !isLoopbackUrl(this.baseUrl) && opts.allowNoKey !== true) {
+    const hasCustomAuth = Object.keys(this.extraHeaders).some((k) => {
+      const lk = k.toLowerCase();
+      return lk === 'authorization' || lk === 'x-api-key' || lk === 'api-key';
+    });
+    if (!key && !hasCustomAuth && !isLoopbackUrl(this.baseUrl) && opts.allowNoKey !== true) {
       throw new Error('HttpRerankJudge: apiKey 为空');
     }
     this.apiKey = key;
@@ -168,9 +193,13 @@ export class HttpRerankJudge {
       top_n: Math.min(docs.length, this.topN ?? docs.length),
     };
     if (this.model) body.model = this.model;
+    if (this.extraBody) Object.assign(body, this.extraBody);
 
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (this.apiKey) headers.authorization = 'Bearer ' + this.apiKey;
+    const headers = applyAuthHeader(
+      mergeHeaders({ 'content-type': 'application/json' }, this.extraHeaders),
+      this.apiKey,
+      this.authHeader,
+    );
 
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), opts.timeoutMs ?? this.timeoutMs);

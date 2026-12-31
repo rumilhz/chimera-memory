@@ -2,182 +2,100 @@
 
 # 奇美拉记忆 · Chimera Memory
 
-面向 **DeepSeek Harness (DSH)** 的持久化长期记忆插件 — 支持任意 OpenAI 兼容模型、HTTP Reranker 与本地部署
+DeepSeek Harness (DSH) 的本地长期记忆插件
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-c8a052?style=flat-square)](./LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.1.5-2563eb?style=flat-square)](https://github.com/rumilhz/chimera-memory/releases/tag/v1.1.5)
+[![Release](https://img.shields.io/badge/Release-v1.2.0-2563eb?style=flat-square)](https://github.com/rumilhz/chimera-memory/releases/tag/v1.2.0)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-1f2937?style=flat-square)](https://github.com/rumilhz/chimera-memory)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D24-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Models](https://img.shields.io/badge/Models-BYOM%20%7C%20Cloud%20%26%20Local-6366f1?style=flat-square)](#模型与接口配置)
 
 **简体中文** · [English](./README.en.md)
 
 <br />
 
-<img src="./assets/chimera-memory-preview.gif" alt="奇美拉记忆 3D 记忆星图与面板演示" width="760" />
+<img src="./assets/chimera-memory-preview.gif" alt="奇美拉记忆面板演示" width="760" />
 
 </div>
 
 ---
 
-## 核心能力
+## 功能简介
 
-- **自动召回与注入**：四路检索（字面 FTS / 向量 / 精确 / 标签）+ RRF 融合 + 判官精排，按需注入精简短索引（默认预算 1500 字，不污染主对话）。
-- **模型完全可插拔（BYOM）**：判官与向量后端**彼此解耦**，可自由组合：
-  - **任意 OpenAI 兼容 Chat LLM**：OpenAI / DeepSeek / OpenRouter / SiliconFlow / DashScope / GLM / Ollama / vLLM / LM Studio 等；
-  - **任意 HTTP Rerank API**：SiliconFlow / Jina / Cohere / vLLM `/v1/rerank` / Xinference / DashScope / TEI 等；
-  - **任意 OpenAI 兼容 Embedding API**（自动适应任意一致维度，不写死 1024）或**本机 Python 模型**；也可设 `embedProvider: none` 关闭向量路，仅用三路召回。
-- **后台提取与对账**：基于 `v2` 两阶段 Reconciler 持久化关键事实、决策与约束，写入本地 SQLite + Markdown 正文与演化账本。
-- **3D 记忆星图面板**：支持 **`浅色 · 细丝白芯`** 与 **`深色 · 暗夜神经丛`** 双主题切换、悬停聚焦、搜索定位、一键钉选、行内确认标为过时、待审提案审批与打开原文。
-- **空白盒子开箱即用**：不包含任何预设记忆或私有项目。新用户安装后从零开始，对话会自动积累记忆，也可直接让助手调用 `project_register` / `remember` 记录第一个项目与条目。
+- **自动召回与筛选**：每轮对话前自动检索相关记忆，过一遍判官模型挑出真正有用的几条再注入，不往上下文里硬塞无关内容。
+- **后台沉淀**：把对话里值得长期保留的事实、决定和踩坑记录整理进本地 SQLite 与 Markdown 正文，带版本记录，不会直接删旧记录。
+- **3D 记忆星图面板**：支持浅色/深色两套主题，可在侧边栏和全屏下浏览项目记忆、搜索定位、钉选、标为过时以及审批待确认提案。
+- **模型自由选择**：判官模型和向量模型分开配置——可以接云端 API，也可以用小模型 API（含 Reranker）或自己本地部署的小模型。
 
 ---
 
-## 前置条件
+## 安装
 
-- **Node.js >= 24**（`node -v` 确认）
-- **DeepSeek Harness >= 0.3.0-rc.1**（推荐最新桌面/Web 版）
-- **模型接口（二选一或自由组合）**：
-  - **云端 / 远程 API**：填入任意兼容接口的 `Base URL`、模型名及 API Key 环境变量名（不限 DeepSeek 或 GLM）；
-  - **本机服务（Ollama / vLLM / LM Studio / TEI 等）**：回环地址 `127.0.0.1` / `localhost` / `::1` **免 API Key**；
-  - **本机 Python 推理**：设 `judgeProvider: local` / `embedProvider: local`（需自备 Python 环境）。
+需要 **Node.js >= 24** 和 **DeepSeek Harness >= 0.3.0-rc.1**。
 
----
-
-## 快速安装
-
-### 方式一：标准 DSH 一键安装（推荐）
-
-仓库已包含编译好的纯 JS 产物（`lib/`），无需手动构建，直接通过 DSH CLI 安装并自动挂载前后端：
+### 直接通过 DSH 安装（推荐）
 
 ```bash
 dsh plugin --profile desktop add github:rumilhz/chimera-memory
 ```
 
-> 装好后按下方配置模型接口与密钥（如需修改预设），重启 DSH 即可在会话右上角看到「奇美拉记忆」入口。
+### 或者使用 Release 压缩包安装
 
-### 方式二：脚本安装（使用 Release 发行包）
+从 GitHub Release 下载最新 `chimera-memory-cloud-v*.zip` 解压后运行（详见 [README-INSTALL.md](./README-INSTALL.md)）：
 
-从 GitHub Release 下载 `chimera-memory-cloud-v1.1.5.zip` 并解压，在解压目录执行（详细参数见 [README-INSTALL.md](./README-INSTALL.md)）：
-
-- **Windows (PowerShell 5.1)**：
+- Windows：
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
   ```
-- **macOS / Linux**：
+- macOS / Linux：
   ```bash
-  chmod +x scripts/install.sh scripts/uninstall.sh
-  ./scripts/install.sh
+  chmod +x scripts/install.sh scripts/uninstall.sh && ./scripts/install.sh
   ```
 
-安装完成后可运行自检：
-
-```bash
-node scripts/verify.mjs --offline --dsh-home ~/.dsh
-node scripts/verify.mjs --live
-```
-
-> **安装后必看 / Post-Install Setup**：默认预设（`deepseek-chat` + 智谱 `embedding-2`）只是开箱示例。云端模式必须在 `cordis.patch.yml` 中填入你自己的 API Key（或改用本地/回环模型并留空 Key），否则判官调用会静默失败、本轮不注入任何记忆（面板顶部会出现一条克制提示条）。向量端点同理：请确认 `embedApiKeyEnv` 对应的变量已配置，或把 `embedApiBase` 指向本地免 Key 服务。
+安装后在 `cordis.patch.yml` 里配好自己的模型和 Key，重启 DSH 即可使用。
 
 ---
 
-## 模型与接口配置
+## 模型配置
 
-默认预设仅提供一套开箱即用的云端示例值（`deepseek-chat` + 智谱 `embedding-2`），你可以在 `~/.dsh/profiles/desktop/cordis.patch.yml` 的 `chimera-memory.config` 中自由替换为任意服务商或本地模型：
+在 `~/.dsh/profiles/desktop/cordis.patch.yml` 的 `chimera-memory.config` 中按需要修改即可：
 
-### 示例 A：任意云端 OpenAI 兼容接口
+- **判官模型**：可选云端大模型/小模型 API、HTTP Reranker（`judgeProvider: rerank`）或本地部署的小模型（Ollama / vLLM / LM Studio / 本地 Python）。
+- **向量模型**：可选云端或本地 Embedding 接口，也可以设 `embedProvider: none` 关闭向量路。
+- **常见供应商开箱兼容**：内置 DeepSeek、OpenCode Go、OpenRouter、智谱 GLM、通义千问（DashScope）、Kimi / Moonshot、小米 MiMo、SiliconFlow、火山方舟、MiniMax、OpenAI、Anthropic、Gemini、Ollama、vLLM 等常见接口的默认地址、必需请求头和思考开关格式；直接把 `judgeProvider` 写成供应商名，或者改 `judgeApiBase` 都会自动适配。遇到特殊中转站还可以用 `judgeApiHeaders` 和 `judgeApiExtraBody` 补请求头或请求体字段。
+- **面板内直接切换**：也可在奇美拉记忆面板的「⚙ 模型设置」里选择 DSH 主路由模型或常见供应商预设，测试连接并保存后热生效，无需改配置文件或重启。
 
-```yaml
-judgeProvider: openai          # 支持 cloud | openai | llm
-judgeApiBase: 'https://api.openai.com/v1'
-judgeApiModel: 'gpt-4o-mini'
-judgeApiKeyEnv: OPENAI_API_KEY # 可写任意自定义环境变量 / 凭据键名
-judgeApiNoThink: auto          # auto 仅对 DeepSeek/GLM 附带 thinking.disabled；亦可设 true/false
-embedProvider: openai          # 支持 http | openai | glm
-embedApiBase: 'https://api.openai.com/v1'
-embedApiModel: 'text-embedding-3-small'
-embedApiKeyEnv: OPENAI_API_KEY
-embedApiDim: null              # null = 自动适应任意一致正维度；可按需填写期望维度
-embedApiDimensions: null       # 可选：向支持降维的模型传递 dimensions 参数
-embedTimeoutMs: 2500
-```
-
-### 示例 B：全本地 Ollama / vLLM / LM Studio（免 API Key）
+配置示例（按自己用的接口改这几项就行）：
 
 ```yaml
-judgeProvider: openai
-judgeApiBase: 'http://127.0.0.1:11434/v1'
-judgeApiModel: 'qwen2.5:7b'
-judgeApiKeyEnv: ''             # 回环地址留空即可，自动免 Key
-embedProvider: openai
-embedApiBase: 'http://127.0.0.1:11434/v1'
-embedApiModel: 'bge-m3'
-embedApiKeyEnv: ''
-embedTimeoutMs: 2500
+judgeProvider: opencode-go        # 也可填 deepseek / openrouter / glm / qwen / xiaomi / ollama / rerank / local 等
+judgeApiModel: deepseek-v4.1-flash
+judgeApiKeyEnv: OPENCODE_API_KEY  # 环境变量或 ~/.dsh/.credentials.yaml 里的键名；本机回环地址留空即可
+# judgeApiBase: 'https://...'     # 自定义地址时填写
+# judgeApiHeaders: { ... }        # 需要额外请求头时填写
+# judgeApiExtraBody: { ... }      # 需要额外 body 字段时填写
+
+embedProvider: glm                # 可改 openai / ollama / siliconflow / local / none
+embedApiModel: embedding-2
+embedApiKeyEnv: GLM_API_KEY
 ```
-
-### 示例 C：HTTP Reranker + 任意 Embedding（或关闭向量路）
-
-```yaml
-judgeProvider: rerank          # 支持 rerank | http-rerank（SiliconFlow/Jina/Cohere/vLLM/TEI）
-judgeApiBase: 'https://api.siliconflow.cn/v1'
-judgeApiModel: 'BAAI/bge-reranker-v2-m3'
-judgeApiKeyEnv: SILICONFLOW_API_KEY
-judgeRerankScoreSpace: auto    # auto | prob | logit
-embedProvider: none            # 亦可填 openai/http/local；设 none 时保留字面/精确/标签三路
-```
-
-> **关于 API Key 的读取方式**：插件支持从任意自定义的环境变量名（`judgeApiKeyEnv` / `embedApiKeyEnv`）或 `~/.dsh/.credentials.yaml`（遵循 `DSH_HOME`）中读取对应键值；例如：
->
-> ```yaml
-> OPENAI_API_KEY: <你的 key>
-> SILICONFLOW_API_KEY: <你的 key>
-> ```
->
-> 如使用默认预设（DeepSeek + GLM），对应键名为 `DEEPSEEK_API_KEY` 与 `GLM_API_KEY`。切勿将真实密钥提交到任何仓库。
 
 ---
 
-## 首次使用（空白记忆库）
+## 提供给主智能体的工具
 
-安装完成重启 DSH 后，记忆库默认保存在 `~/.dsh/memory/`（与插件目录分离，卸载默认保留数据）：
-
-1. 初始星图与项目列表为空属于正常状态；
-2. 正常开始对话，插件会按需自动提取持久结论；
-3. 也可以直接对助手说：“帮我新建项目 `<你的项目名>` 并记住 `<一条关键约定>`”，助手会自动调用 `project_register` 与 `remember`。
-
----
-
-## 内置工具（注册给主智能体）
-
-| 工具 | 说明 |
+| 工具 | 作用 |
 | --- | --- |
-| `remember` | 保存或更新一条持久记忆 |
-| `project_register` / `project_switch` / `project_list` / `project_delete` | 注册、切换、查看、软归档项目 |
-| `memory_inspect` | 按精确 `memoryId` / `episodeId` 展开正文与证据原文 |
-| `memory_history` | 按精确 `memoryId` 查看修订历史、关联边与账本事件 |
-| `memory_backfill` | 按轮次窗口对已导入的 `episodes` 重新入队提取（默认 dry-run） |
-| `memory_env` | 只读探测当前设备环境信息 |
+| `remember` | 写入或更新一条记忆 |
+| `project_register` / `project_switch` / `project_list` / `project_delete` | 管理项目归属 |
+| `memory_inspect` | 按 ID 查看记忆正文和证据原文 |
+| `memory_history` | 查看某条记忆的修改历史和关联关系 |
+| `memory_backfill` | 按历史轮次补提记忆（默认 dry-run） |
+| `memory_env` | 读取本机环境信息 |
 
 ---
 
-## 开发与构建
+## 数据位置与开发
 
-```bash
-npm run build     # 编译 src/ -> lib/ 并生成单包入口 lib/client.js
-npm run release   # 构建 dist/chimera-memory-cloud-v<version>.zip 并执行泄漏扫描
-```
-
----
-
-## 数据与隐私边界
-
-- 所有记忆数据均存储在本地 `~/.dsh/memory/`（`index.sqlite` + `bodies/*.md` + `_meta/*.jsonl`）。
-- 发行包与仓库不包含任何历史记忆、数据库、私钥或个人配置。
-- 多设备间记忆同步暂不在 v1.1.5 核心范围内，将在后续版本作为可选扩展提供。
-
----
-
-## 许可证
-
-本项目采用 **MIT + NO CLAUDE License (MITNC-1.0)**，详见 [LICENSE](./LICENSE)。
+- 所有记忆保存在本地 `~/.dsh/memory/`，卸载插件默认不会删数据。
+- 构建与打包：`npm run build` / `npm run release`。
+- 许可证：**MIT + NO CLAUDE License (MITNC-1.0)**，见 [LICENSE](./LICENSE)。

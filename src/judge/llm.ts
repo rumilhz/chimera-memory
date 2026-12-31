@@ -11,6 +11,16 @@
  *   ② 必须 **fail-open**：抛出 Error，上层据此"本轮不注入"，绝不猜分、绝不填 0.5。
  */
 import type { JudgeScoreResult } from './client.ts';
+import {
+  applyAuthHeader,
+  applyNoThinkToBody,
+  getProviderPreset,
+  mergeHeaders,
+  resolveProviderCompat,
+  type ApiFormat,
+  type AuthHeaderKind,
+  type ThinkingFormat,
+} from './providers.ts';
 
 export function isLoopbackUrl(url: string): boolean {
   try {
@@ -27,15 +37,28 @@ export interface LlmJudgeOptions {
   allowNoKey?: boolean;
   baseUrl?: string;
   model?: string;
+  /** 可选内置供应商预设名（opencode-go / deepseek / openrouter / glm / qwen / xiaomi / moonshot / siliconflow / anthropic / ollama 等） */
+  preset?: string;
+  /** 协议格式：'auto'（默认，按 URL/预设自动识别）| 'openai' | 'anthropic' */
+  apiFormat?: ApiFormat | 'auto';
+  /** 认证头形式：'auto' | 'bearer' | 'x-api-key' | 'api-key' */
+  authHeader?: AuthHeaderKind | 'auto';
+  /** 关闭思考的字段格式：默认按预设/URL 自动选 */
+  thinkingFormat?: ThinkingFormat;
+  /** 自定义附加请求头（会覆盖同名默认头，例如 x-opencode-session / HTTP-Referer 等） */
+  headers?: Record<string, string>;
+  /** 自定义附加请求体字段（浅合并到发出的 JSON body，用于适配任意自定义/中转网关） */
+  extraBody?: Record<string, unknown>;
   /** reasoning effort（服务端支持 low/high/max） */
   effort?: string;
   /**
-   * 关掉"思考"。默认 'auto'：仅对 DeepSeek / GLM 族自动附带 `thinking: { type: "disabled" }`，
-   * 避免 OpenAI / OpenRouter / Ollama / vLLM / LM Studio 因未知字段返回 HTTP 400。
+   * 关掉"思考"。默认 'auto'：按预设/URL 自动使用对应供应商的关闭思考字段
+   * （DeepSeek/GLM/MiMo/Moonshot 用 thinking.disabled，Qwen/SiliconFlow 用 enable_thinking:false，
+   * OpenRouter 用 reasoning.effort='none'），避免对不支持的接口发未知字段报 400。
    * 设为 true 强制附带，设为 false 强制省略。
    */
   noThink?: boolean | 'auto';
-  /** 是否附带 `response_format: { type: 'json_object' }`。默认 'auto'（除显式 false 外均发送）。 */
+  /** 是否附带 `response_format: { type: 'json_object' }`。默认 'auto'（OpenAI 协议除显式 false 外均发送）。 */
   jsonMode?: boolean | 'auto';
   timeoutMs?: number;
   /** 并发上限；默认 3（Spec v2 §3.4） */
@@ -85,9 +108,41 @@ class Semaphore {
   }
 }
 
-function logitOf(p: number): number {
+export function probToLogit(p: number): number {
   const x = Math.min(0.999, Math.max(0.001, p));
   return Math.log(x / (1 - x));
+}
+
+export function extractScoresJson(rawText: string): { scores?: Array<{ i?: unknown; p?: unknown }> } {
+  const stripped = String(rawText ?? '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  try {
+    return JSON.parse(stripped) as { scores?: Array<{ i?: unknown; p?: unknown }> };
+  } catch {
+    const start = stripped.indexOf('{');
+    const end = stripped.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return JSON.parse(stripped.slice(start, end + 1)) as { scores?: Array<{ i?: unknown; p?: unknown }> };
+    }
+    throw new Error('响应不是合法 JSON: ' + stripped.slice(0, 120));
+  }
+}
+
+function extractAnthropicText(payload: Record<string, unknown>): string {
+  const blocks = payload.content;
+  if (!Array.isArray(blocks)) return '';
+  const parts: string[] = [];
+  for (const b of blocks) {
+    if (b && typeof b === 'object' && (b as Record<string, unknown>).type === 'text') {
+      const t = (b as Record<string, unknown>).text;
+      if (typeof t === 'string') parts.push(t);
+    }
+  }
+  return parts.join('\n').trim();
 }
 
 export class LlmJudge {
@@ -99,16 +154,39 @@ export class LlmJudge {
   private systemPrompt: string;
   private noThink: boolean | 'auto';
   private jsonMode: boolean | 'auto';
+  private readonly apiFormat: ApiFormat;
+  private readonly authHeader: AuthHeaderKind;
+  private readonly thinkingFormat: ThinkingFormat;
+  private readonly extraHeaders: Record<string, string>;
+  private readonly extraBody?: Record<string, unknown>;
   private readonly sem: Semaphore;
   readonly version = 'usefulness-v2';
   readonly provider = 'cloud';
   readonly calls = { n: 0, failed: 0, msTotal: 0 };
 
   constructor(opts: LlmJudgeOptions) {
-    this.baseUrl = (opts.baseUrl || DEFAULT_BASE).replace(/\/+$/, '');
+    const presetBase = getProviderPreset(opts.preset)?.baseUrl;
+    this.baseUrl = (opts.baseUrl || presetBase || DEFAULT_BASE).replace(/\/+$/, '');
     this.model = opts.model || DEFAULT_MODEL;
+    const compat = resolveProviderCompat({
+      preset: opts.preset,
+      baseUrl: this.baseUrl,
+      apiFormat: opts.apiFormat,
+      authHeader: opts.authHeader,
+      thinkingFormat: opts.thinkingFormat,
+      headers: opts.headers,
+    });
+    this.apiFormat = compat.apiFormat;
+    this.authHeader = compat.authHeader;
+    this.thinkingFormat = compat.thinkingFormat;
+    this.extraHeaders = compat.headers;
+    this.extraBody = opts.extraBody && typeof opts.extraBody === 'object' ? { ...opts.extraBody } : undefined;
     const key = typeof opts.apiKey === 'string' ? opts.apiKey.trim() : '';
-    if (!key && !isLoopbackUrl(this.baseUrl) && opts.allowNoKey !== true) {
+    const hasCustomAuth = Object.keys(this.extraHeaders).some((k) => {
+      const lk = k.toLowerCase();
+      return lk === 'authorization' || lk === 'x-api-key' || lk === 'api-key';
+    });
+    if (!key && !hasCustomAuth && !isLoopbackUrl(this.baseUrl) && opts.allowNoKey !== true) {
       throw new Error('LlmJudge: apiKey 为空');
     }
     this.apiKey = key;
@@ -149,26 +227,52 @@ export class LlmJudge {
     const list = docs
       .map((d, i) => (i + 1) + '. ' + String(d).replace(/\s+/g, ' '))
       .join('\n');
-    const body: Record<string, unknown> = {
-      model: this.model,
-      temperature: 0,
-      messages: [
-        { role: 'system', content: this.systemPrompt },
-        { role: 'user', content: '【当前片段】\n' + String(query) + '\n\n【候选记忆】\n' + list },
-      ],
-    };
-    if (this.jsonMode !== false) body.response_format = { type: 'json_object' };
-    if (this.effort) body.reasoning_effort = this.effort;
-    const noThinkMode = opts.noThink !== undefined ? opts.noThink : this.noThink;
-    const shouldDisableThinking = noThinkMode === true
-      || (noThinkMode === 'auto' && /deepseek|bigmodel|glm/i.test(this.baseUrl + ' ' + this.model));
-    if (shouldDisableThinking) body.thinking = { type: 'disabled' };
+    const userContent = '【当前片段】\n' + String(query) + '\n\n【候选记忆】\n' + list;
 
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (this.apiKey) headers.authorization = 'Bearer ' + this.apiKey;
-    const endpoint = this.baseUrl.endsWith('/chat/completions')
-      ? this.baseUrl
-      : this.baseUrl + '/chat/completions';
+    let endpoint: string;
+    let body: Record<string, unknown>;
+    if (this.apiFormat === 'anthropic') {
+      endpoint = this.baseUrl.endsWith('/messages')
+        ? this.baseUrl
+        : this.baseUrl.endsWith('/v1')
+          ? this.baseUrl + '/messages'
+          : this.baseUrl + '/v1/messages';
+      body = {
+        model: this.model,
+        max_tokens: 1024,
+        temperature: 0,
+        system: this.systemPrompt,
+        messages: [{ role: 'user', content: userContent }],
+      };
+    } else {
+      endpoint = this.baseUrl.endsWith('/chat/completions')
+        ? this.baseUrl
+        : this.baseUrl + '/chat/completions';
+      body = {
+        model: this.model,
+        temperature: 0,
+        messages: [
+          { role: 'system', content: this.systemPrompt },
+          { role: 'user', content: userContent },
+        ],
+      };
+      if (this.jsonMode !== false) body.response_format = { type: 'json_object' };
+      if (this.effort) body.reasoning_effort = this.effort;
+      const noThinkMode = opts.noThink !== undefined ? opts.noThink : this.noThink;
+      applyNoThinkToBody(body, {
+        noThink: noThinkMode,
+        thinkingFormat: this.thinkingFormat,
+        baseUrl: this.baseUrl,
+        model: this.model,
+      });
+    }
+    if (this.extraBody) Object.assign(body, this.extraBody);
+
+    const headers = applyAuthHeader(
+      mergeHeaders({ 'content-type': 'application/json' }, this.extraHeaders),
+      this.apiKey,
+      this.authHeader,
+    );
 
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), opts.timeoutMs ?? this.timeoutMs);
@@ -194,11 +298,15 @@ export class LlmJudge {
         throw new Error('HTTP ' + res.status + ' ' + txt.slice(0, 200));
       }
       const j = (await res.json()) as Record<string, unknown>;
-      const choices = (j.choices as Array<Record<string, unknown>>) || [];
-      const msg = (choices[0]?.message as Record<string, unknown>) || {};
-      const text = String(msg.content ?? '').trim();
-      const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      const parsed = JSON.parse(cleaned) as { scores?: Array<{ i?: unknown; p?: unknown }> };
+      let text: string;
+      if (this.apiFormat === 'anthropic') {
+        text = extractAnthropicText(j);
+      } else {
+        const choices = (j.choices as Array<Record<string, unknown>>) || [];
+        const msg = (choices[0]?.message as Record<string, unknown>) || {};
+        text = String(msg.content ?? '').trim();
+      }
+      const parsed = extractScoresJson(text);
       const rows = Array.isArray(parsed.scores) ? parsed.scores : [];
       const out: number[] = docs.map(() => Number.NaN);
       for (const row of rows) {
@@ -206,7 +314,7 @@ export class LlmJudge {
         const p = Number(row.p);
         if (!Number.isFinite(i) || !Number.isFinite(p)) continue;
         const idx = i - 1;
-        if (idx >= 0 && idx < out.length) out[idx] = logitOf(p);
+        if (idx >= 0 && idx < out.length) out[idx] = probToLogit(p);
       }
       // 缺项不许糊弄：有一项没给就整轮失败（上层会 fail-open 不注入）
       const miss = out.findIndex((v) => !Number.isFinite(v));
