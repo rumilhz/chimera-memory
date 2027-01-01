@@ -66,7 +66,7 @@ Edit `chimera-memory.config` in `~/.dsh/profiles/desktop/cordis.patch.yml`:
 
 ### Official Local Models: Chimera-G Series (Apache-2.0)
 
-For **zero-cost, fully offline local judging & routing**, see the companion **[Chimera-G Series](https://github.com/rumilhz/chimera-g)** (weights hosted on **[Hugging Face · Rumilhz0](https://huggingface.co/Rumilhz0)** in safe `.safetensors` format, tiered across 4 GB / 6 GB / 8–12 GB / 16 GB+ GPUs):
+For **zero-cost, fully offline local judging & routing**, see the companion **[Chimera-G Series](https://github.com/rumilhz/chimera-g)** (weights hosted on **[Hugging Face · Chimera-G Series](https://huggingface.co/collections/Rumilhz0/chimera-g-series-6b371aef99d3dc65db3041b5)** in safe `.safetensors` format, tiered across 4 GB / 6 GB / 8–12 GB / 16 GB+ GPUs):
 
 | VRAM Tier | Model | Measured VRAM / `p50` | Hugging Face |
 | --- | --- | --- | --- |

@@ -66,7 +66,7 @@ dsh plugin --profile desktop add github:rumilhz/chimera-memory
 
 ### 官方配套本地小模型：Chimera-G 系列（纯 Apache-2.0）
 
-如果你希望 **0 云端 API 费用、纯离线本地运行** 判官与脊髓路由，可以直接使用官方开源微调的 **[Chimera-G 系列](https://github.com/rumilhz/chimera-g)**（权重托管于 **[Hugging Face · Rumilhz0](https://huggingface.co/Rumilhz0)**，全系纯 `.safetensors`、覆盖 4 GB / 6 GB / 8–12 GB / 16 GB+ 四档显存）：
+如果你希望 **0 云端 API 费用、纯离线本地运行** 判官与脊髓路由，可以直接使用官方开源微调的 **[Chimera-G 系列](https://github.com/rumilhz/chimera-g)**（权重托管于 **[Hugging Face · Chimera-G Series](https://huggingface.co/collections/Rumilhz0/chimera-g-series-6b371aef99d3dc65db3041b5)**，全系纯 `.safetensors`、覆盖 4 GB / 6 GB / 8–12 GB / 16 GB+ 四档显存）：
 
 | 显存档位 | 推荐模型 | 实测显存 / 延迟 (`p50`) | Hugging Face 下载 |
 | --- | --- | --- | --- |
