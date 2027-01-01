@@ -64,19 +64,18 @@ dsh plugin --profile desktop add github:rumilhz/chimera-memory
 - **常见供应商开箱兼容**：内置 DeepSeek、OpenCode Go、OpenRouter、智谱 GLM、通义千问（DashScope）、Kimi / Moonshot、小米 MiMo、SiliconFlow、火山方舟、MiniMax、OpenAI、Anthropic、Gemini、Ollama、vLLM 等常见接口的默认地址、必需请求头和思考开关格式；直接把 `judgeProvider` 写成供应商名，或者改 `judgeApiBase` 都会自动适配。遇到特殊中转站还可以用 `judgeApiHeaders` 和 `judgeApiExtraBody` 补请求头或请求体字段。
 - **面板内直接切换**：也可在奇美拉记忆面板的「⚙ 模型设置」里选择 DSH 主路由模型或常见供应商预设，测试连接并保存后热生效，无需改配置文件或重启。
 
-### 官方配套本地小模型：Chimera-G 系列（纯 Apache-2.0）
+### 官方配套本地小模型：Chime 系列（纯 Apache-2.0）
 
-如果你希望 **0 云端 API 费用、纯离线本地运行** 判官与脊髓路由，可以直接使用官方开源微调的 **[Chimera-G 系列](https://github.com/rumilhz/chimera-g)**（权重托管于 **[Hugging Face · Chimera-G Series](https://huggingface.co/collections/Rumilhz0/chimera-g-series-6b371aef99d3dc65db3041b5)**，全系纯 `.safetensors`、覆盖 4 GB / 6 GB / 8–12 GB / 16 GB+ 四档显存）：
+如果你希望 **0 云端 API 费用、纯离线本地运行** 判官与脊髓路由，可以直接使用官方开源微调的 **[Chime 系列](https://github.com/rumilhz/chime-models)**（权重托管于 **[Hugging Face · Chime Series](https://huggingface.co/collections/Rumilhz0/chime-series-chime-g-and-chime-s-6b3726754f7d48cd927f26da)**，全系纯 `.safetensors`、统一 Qwen3 架构无编译依赖）：
 
-| 显存档位 | 推荐模型 | 实测显存 / 延迟 (`p50`) | Hugging Face 下载 |
-| --- | --- | --- | --- |
-| 4 GB 独显 / 零超时极速 | **Chimera-G-0.6B** *(BF16)* | `1.29 GB` / `454 ms` | [Rumilhz0/Chimera-G-0.6B](https://huggingface.co/Rumilhz0/Chimera-G-0.6B) |
-| 6 GB 笔记本独显主力 ⭐ | **Chimera-G-1.7B** *(NF4)* | `1.85 GB` / `750 ms` | [Rumilhz0/Chimera-G-1.7B](https://huggingface.co/Rumilhz0/Chimera-G-1.7B) |
-| 8–12 GB 进阶高精度 | **Chimera-G-2B-Hybrid** | `2.5–3.8 GB` / `972 ms` | [Rumilhz0/Chimera-G-2B-Hybrid](https://huggingface.co/Rumilhz0/Chimera-G-2B-Hybrid) |
-| 16 GB+ 旗舰工作站 | **Chimera-G-4B** | `~8.5 GB` (BF16) / `2.0 GB` (NF4+CPU词表) | [Rumilhz0/Chimera-G-4B](https://huggingface.co/Rumilhz0/Chimera-G-4B) |
-| 伴随 L0 脊髓前置路由 | **Chimera-G-Spinal-0.3B** | `0.45 GB` / `~35 ms` | [Rumilhz0/Chimera-G-Spinal-0.3B](https://huggingface.co/Rumilhz0/Chimera-G-Spinal-0.3B) |
+| 系列与档位 | 模型 | 最低 / 推荐硬件 | 实测显存 / 延迟 (`p50`) | Hugging Face 下载 |
+| --- | --- | --- | --- | --- |
+| **Chime-G** · 入门零超时 | **Chime-G-0.6B** *(BF16)* | ≥4 GB 独显 / Apple Silicon *(纯 CPU 不建议交互)* | `1.29 GB` / `454 ms` (`p95 5.0s`) | [Rumilhz0/Chime-G-0.6B](https://huggingface.co/Rumilhz0/Chime-G-0.6B) |
+| **Chime-G** · 6GB 主力 ⭐ | **Chime-G-1.7B** *(NF4)* | ≥6 GB 独显（RTX 3060/4050 日常桌面共存） | `1.85 GB` / `750 ms` | [Rumilhz0/Chime-G-1.7B](https://huggingface.co/Rumilhz0/Chime-G-1.7B) |
+| **Chime-G** · 旗舰替云端 | **Chime-G-4B** | ≥8–12 GB 独显 *(6GB 可开 `--embed-on-cpu`)* | `~8.5 GB` (BF16) / `2.0 GB` (NF4) | [Rumilhz0/Chime-G-4B](https://huggingface.co/Rumilhz0/Chime-G-4B) |
+| **Chime-S** · 独立 L0 脊髓 | **Chime-S-0.3B** | **任意现代 CPU（纯 CPU 仅 `64–110 ms`！）** 或 ≥2 GB 独显 | `0.45 GB` (GPU) / `~1 GB` (RAM) | [Rumilhz0/Chime-S-0.3B](https://huggingface.co/Rumilhz0/Chime-S-0.3B) |
 
-启动本地服务后只需在配置中填入 `judgeProvider: rerank`、`judgeApiBase: 'http://127.0.0.1:18474/v1'`（及可选 `spinalUrl: 'http://127.0.0.1:18474/v1/spinal'`），完整部署指南见 [rumilhz/chimera-g](https://github.com/rumilhz/chimera-g)。
+启动本地服务后只需在配置中填入 `judgeProvider: rerank`、`judgeApiBase: 'http://127.0.0.1:18474/v1'`（及可选 `spinalUrl: 'http://127.0.0.1:18474/v1/spinal'`），完整部署与 CPU/GPU 实测指南见 [rumilhz/chime-models](https://github.com/rumilhz/chime-models)。
 
 配置示例（按自己用的接口改这几项就行）：
 
